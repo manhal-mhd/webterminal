@@ -240,12 +240,14 @@
         <h3>Delete GNS3 Project</h3>
         <form id="deleteForm">
             <div class="form-group">
-                <label for="delete-username-input">Username:</label>
-                <input type="text" id="delete-username-input" name="username" placeholder="Enter username" required>
+                <label for="delete-project-select">Select Project:</label>
+                <select id="delete-project-select" name="project_id" required>
+                    <option value="">Loading projects...</option>
+                </select>
             </div>
             <button type="submit" class="delete-btn">Delete Project</button>
         </form>
-        <div id="delete-status" class="status status-info">Enter a username and click Delete Project</div>
+        <div id="delete-status" class="status status-info">Select a project and click Delete Project</div>
     </div>
     
     <div class="webhook-result">
@@ -257,14 +259,29 @@
         <h3>⚠️ Danger Zone</h3>
         <p>Deleting a project will permanently remove it and all its configurations.</p>
         <div class="form-group">
-            <label for="force-delete-username">Username for force delete:</label>
-            <input type="text" id="force-delete-username" name="username" placeholder="Enter username">
+            <label for="force-delete-project-select">Select Project for force delete:</label>
+            <select id="force-delete-project-select" name="project_id">
+                <option value="">Loading projects...</option>
+            </select>
         </div>
         <button class="delete-btn" onclick="forceDeleteProject()">Force Delete Project</button>
         <div id="force-delete-status" class="status status-info"></div>
     </div>
 </div>
     <!-- Load xterm.js and its addons from CDN -->
+    <div class="webhook-config-panel" style="margin-top:30px; padding:15px; background:#f0f0f0; border-radius:5px;">
+        <h3>Webhook Configuration</h3>
+        <div class="form-group">
+            <label for="webhook-create-url">Create Webhook URL:</label>
+            <input type="text" id="webhook-create-url" placeholder="http://..." style="width:80%">
+        </div>
+        <div class="form-group">
+            <label for="webhook-delete-url">Delete Webhook URL:</label>
+            <input type="text" id="webhook-delete-url" placeholder="http://..." style="width:80%">
+        </div>
+        <button onclick="saveWebhookConfig()">Save Webhook URLs</button>
+        <span id="webhook-config-status" class="status status-info"></span>
+    </div>
     <script src="https://unpkg.com/xterm@4.19.0/lib/xterm.js"></script>
     <script src="https://unpkg.com/xterm-addon-fit@0.5.0/lib/xterm-addon-fit.js"></script>
     
@@ -307,21 +324,26 @@
         fitAddon.fit();
         
         // UI Elements
-        const webhookForm = document.getElementById('webhookForm');
-        const webhookResult = document.getElementById('webhook-result');
-        const createStatus = document.getElementById('create-status');
-        const deleteForm = document.getElementById('deleteForm');
-        const deleteResult = document.getElementById('delete-result');
-        const deleteStatus = document.getElementById('delete-status');
-        const forceDeleteStatus = document.getElementById('force-delete-status');
-        const projectSelect = document.getElementById('project-select');
-        const deviceSelect = document.getElementById('device-select');
-        const connectBtn = document.getElementById('connect-btn');
-        const disconnectBtn = document.getElementById('disconnect-btn');
-        const refreshBtn = document.getElementById('refresh-btn');
-        const statusDiv = document.getElementById('status');
-        const projectInfoDiv = document.getElementById('project-info');
-        const projectDetailsDiv = document.getElementById('project-details');
+    const webhookForm = document.getElementById('webhookForm');
+    const webhookResult = document.getElementById('webhook-result');
+    const createStatus = document.getElementById('create-status');
+    const deleteForm = document.getElementById('deleteForm');
+    const deleteResult = document.getElementById('delete-result');
+    const deleteStatus = document.getElementById('delete-status');
+    const forceDeleteStatus = document.getElementById('force-delete-status');
+    const projectSelect = document.getElementById('project-select');
+    const deviceSelect = document.getElementById('device-select');
+    const connectBtn = document.getElementById('connect-btn');
+    const disconnectBtn = document.getElementById('disconnect-btn');
+    const refreshBtn = document.getElementById('refresh-btn');
+    const statusDiv = document.getElementById('status');
+    const projectInfoDiv = document.getElementById('project-info');
+    const projectDetailsDiv = document.getElementById('project-details');
+    const deleteProjectSelect = document.getElementById('delete-project-select');
+    const forceDeleteProjectSelect = document.getElementById('force-delete-project-select');
+    const webhookCreateUrl = document.getElementById('webhook-create-url');
+    const webhookDeleteUrl = document.getElementById('webhook-delete-url');
+    const webhookConfigStatus = document.getElementById('webhook-config-status');
         
         // Socket.io connection
         const socket = io();
@@ -335,23 +357,34 @@
             fetch('/projects')
                 .then(response => response.json())
                 .then(projects => {
+                    // Main connect tab
                     projectSelect.innerHTML = '<option value="">Select a project</option>';
-                    
+                    // Delete tab
+                    deleteProjectSelect.innerHTML = '<option value="">Select a project</option>';
+                    // Force delete tab
+                    forceDeleteProjectSelect.innerHTML = '<option value="">Select a project</option>';
                     if (projects.length === 0) {
                         projectSelect.innerHTML = '<option value="">No projects available</option>';
+                        deleteProjectSelect.innerHTML = '<option value="">No projects available</option>';
+                        forceDeleteProjectSelect.innerHTML = '<option value="">No projects available</option>';
                         return;
                     }
-                    
                     projects.forEach(project => {
-                        const option = document.createElement('option');
-                        option.value = project.project_id;
-                        option.textContent = `${project.project_name} (${project.project_id})`;
-                        projectSelect.appendChild(option);
+                        const option1 = document.createElement('option');
+                        option1.value = project.project_id;
+                        option1.textContent = `${project.project_name} (${project.project_id})`;
+                        projectSelect.appendChild(option1);
+                        const option2 = option1.cloneNode(true);
+                        deleteProjectSelect.appendChild(option2);
+                        const option3 = option1.cloneNode(true);
+                        forceDeleteProjectSelect.appendChild(option3);
                     });
                 })
                 .catch(error => {
                     console.error('Error loading projects:', error);
                     projectSelect.innerHTML = '<option value="">Error loading projects</option>';
+                    deleteProjectSelect.innerHTML = '<option value="">Error loading projects</option>';
+                    forceDeleteProjectSelect.innerHTML = '<option value="">Error loading projects</option>';
                 });
         }
         
@@ -507,22 +540,16 @@
         // Delete project via webhook
         deleteForm.onsubmit = async function(e) {
             e.preventDefault();
-            const username = document.getElementById('delete-username-input').value.trim();
-            
-            if (!username) {
-                setDeleteStatus('Please enter a username', 'error');
+            const projectId = deleteProjectSelect.value;
+            if (!projectId) {
+                setDeleteStatus('Please select a project', 'error');
                 return;
             }
-            
             setDeleteStatus('Deleting project... <span class="loading"></span>', 'info');
             deleteResult.textContent = "Loading...";
-            
             try {
-                // Use URLSearchParams to properly format the data
                 const formData = new URLSearchParams();
-                formData.append('username', username);
-                
-                // Call the delete webhook
+                formData.append('project_id', projectId);
                 const response = await fetch('/api/delete-project', {
                     method: 'POST',
                     headers: { 
@@ -530,16 +557,10 @@
                     },
                     body: formData
                 });
-                
                 const result = await response.json();
-                
-                // Display the result
                 deleteResult.textContent = JSON.stringify(result, null, 2);
-                
                 if (result.status === 'success') {
                     setDeleteStatus('Project deleted successfully!', 'success');
-                    
-                    // Refresh projects list
                     setTimeout(() => {
                         loadProjects();
                     }, 1000);
@@ -555,19 +576,14 @@
 
         // Force delete project (direct API call)
         function forceDeleteProject() {
-            const username = document.getElementById('force-delete-username').value.trim();
-            
-            if (!username) {
-                setForceDeleteStatus('Please enter a username first', 'error');
+            const projectId = forceDeleteProjectSelect.value;
+            if (!projectId) {
+                setForceDeleteStatus('Please select a project', 'error');
                 return;
             }
-            
             setForceDeleteStatus('Force deleting project... <span class="loading"></span>', 'info');
-            
-            // Use URLSearchParams to properly format the data
             const formData = new URLSearchParams();
-            formData.append('username', username);
-            
+            formData.append('project_id', projectId);
             fetch('/api/force-delete-project', {
                 method: 'POST',
                 headers: { 
@@ -578,8 +594,6 @@
             .then(response => response.json())
             .then(result => {
                 setForceDeleteStatus(result.message, result.status === 'success' ? 'success' : 'error');
-                
-                // Refresh projects list
                 setTimeout(() => {
                     loadProjects();
                 }, 1000);
@@ -587,6 +601,26 @@
             .catch(error => {
                 console.error('Force delete error:', error);
                 setForceDeleteStatus('Error: ' + error.message, 'error');
+            });
+        }
+
+        // Webhook config save
+        function saveWebhookConfig() {
+            const createUrl = webhookCreateUrl.value.trim();
+            const deleteUrl = webhookDeleteUrl.value.trim();
+            fetch('/api/webhook-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ create: createUrl, delete: deleteUrl })
+            })
+            .then(res => res.json())
+            .then(data => {
+                webhookConfigStatus.textContent = data.message;
+                webhookConfigStatus.className = 'status status-success';
+            })
+            .catch(err => {
+                webhookConfigStatus.textContent = 'Error saving config';
+                webhookConfigStatus.className = 'status status-error';
             });
         }
         

@@ -27,18 +27,28 @@ app.use(express.static(path.join(__dirname, 'public')));
 const activeConnections = new Map();
 const activeSockets = new Map();
 
+// In-memory webhook config
+let webhookConfig = {
+  create: 'http://lab.octalearn.sd/webhooks/create_academy_for_user.sh',
+  delete: 'http://lab.octalearn.sd/webhooks/delete_user_project.sh'
+};
+
+// Endpoint to update webhook config
+app.post('/api/webhook-config', (req, res) => {
+  const { create, delete: del } = req.body;
+  if (create) webhookConfig.create = create;
+  if (del) webhookConfig.delete = del;
+  res.json({ status: 'success', message: 'Webhook URLs updated.' });
+});
+
 // Proxy endpoint to create a project via the webhook
 app.post('/api/create-project', async (req, res) => {
   try {
     const { username } = req.body;
-    
     if (!username) {
       return res.status(400).json({ status: 'error', message: 'Username is required' });
     }
-    
-    // Call the actual webhook through the server (bypassing CORS)
-    const webhookUrl = 'http://lab.octalearn.sd/webhooks/create_academy_for_user.sh';
-    
+    const webhookUrl = webhookConfig.create;
     const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: {
@@ -46,20 +56,14 @@ app.post('/api/create-project', async (req, res) => {
       },
       body: `username=${encodeURIComponent(username)}`
     });
-    
     if (!response.ok) {
       throw new Error(`Webhook returned status ${response.status}`);
     }
-    
     const data = await response.json();
-    
-    // Store the project data in activeConnections
     if (data.status === 'success' && data.data) {
       activeConnections.set(data.data.project_id, data);
     }
-    
     res.json(data);
-    
   } catch (error) {
     console.error('Error calling webhook:', error);
     res.status(500).json({ 
@@ -317,13 +321,31 @@ server.listen(PORT, () => {
 /// Proxy endpoint to delete a project via the webhook
 app.post('/api/delete-project', async (req, res) => {
   try {
-    const { username } = req.body;
-    if (!username) {
-      return res.status(400).json({ status: 'error', message: 'Username is required' });
+    const { project_id } = req.body;
+    if (!project_id) {
+      return res.status(400).json({ status: 'error', message: 'Project ID is required' });
     }
-    console.log('Deleting project for username:', username);
-    // Call the delete webhook
-    const webhookUrl = 'http://lab.octalearn.sd/webhooks/delete_user_project.sh';
+    // Find username by project_id
+    let username = null;
+    for (const [pid, data] of activeConnections) {
+      if (pid === project_id && data.data && data.data.project_name) {
+        username = data.data.project_name;
+        break;
+      }
+    }
+    if (!username) {
+      // Try to get from GNS3 API
+      const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+      if (gns3Response.ok) {
+        const gns3Projects = await gns3Response.json();
+        const found = gns3Projects.find(p => p.project_id === project_id);
+        if (found) username = found.name;
+      }
+    }
+    if (!username) {
+      return res.status(404).json({ status: 'error', message: 'Project not found' });
+    }
+    const webhookUrl = webhookConfig.delete;
     const formData = new URLSearchParams();
     formData.append('username', username);
     const response = await fetch(webhookUrl, {
@@ -337,7 +359,6 @@ app.post('/api/delete-project', async (req, res) => {
       throw new Error(`Webhook returned status ${response.status}`);
     }
     const data = await response.json();
-    // Remove the project from activeConnections if it was deleted
     if (data.status === 'success' && data.data && data.data.project_id) {
       activeConnections.delete(data.data.project_id);
     }
@@ -354,56 +375,70 @@ app.post('/api/delete-project', async (req, res) => {
 // Force delete project using direct GNS3 API
 app.post('/api/force-delete-project', async (req, res) => {
   try {
-    const { username } = req.body;
+    const { project_id } = req.body;
+    if (!project_id) {
+      return res.status(400).json({ status: 'error', message: 'Project ID is required' });
+    }
+    // Find username by project_id
+    let username = null;
+    for (const [pid, data] of activeConnections) {
+      if (pid === project_id && data.data && data.data.project_name) {
+        username = data.data.project_name;
+        break;
+      }
+    }
     if (!username) {
-      return res.status(400).json({ status: 'error', message: 'Username is required' });
+      // Try to get from GNS3 API
+      const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+      if (gns3Response.ok) {
+        const gns3Projects = await gns3Response.json();
+        const found = gns3Projects.find(p => p.project_id === project_id);
+        if (found) username = found.name;
+      }
     }
-    console.log('Force deleting project for username:', username);
-    // First, find the project by name
-    const projectsResponse = await fetch('http://102.130.255.187:3080/v2/projects');
-    if (!projectsResponse.ok) {
-      throw new Error('Failed to fetch projects');
-    }
-    const projects = await projectsResponse.json();
-    const project = projects.find(p => p.name === username);
-    if (!project) {
+    if (!username) {
       return res.status(404).json({ status: 'error', message: 'Project not found' });
     }
-    const projectId = project.project_id;
     // Stop all nodes first
-    const nodesResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${projectId}/nodes`);
+    const nodesResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}/nodes`);
     if (nodesResponse.ok) {
       const nodes = await nodesResponse.json();
       for (const node of nodes) {
         if (node.status === 'started') {
-          await fetch(`http://102.130.255.187:3080/v2/projects/${projectId}/nodes/${node.node_id}/stop`, {
+          await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}/nodes/${node.node_id}/stop`, {
             method: 'POST'
           });
-          // Small delay between stops
           await new Promise(resolve => setTimeout(resolve, 300));
         }
       }
     }
     // Close project if it's open
-    if (project.status === 'opened') {
-      await fetch(`http://102.130.255.187:3080/v2/projects/${projectId}/close`, {
+    // Get project status
+    let projectStatus = null;
+    const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+    if (gns3Response.ok) {
+      const gns3Projects = await gns3Response.json();
+      const found = gns3Projects.find(p => p.project_id === project_id);
+      if (found) projectStatus = found.status;
+    }
+    if (projectStatus === 'opened') {
+      await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}/close`, {
         method: 'POST'
       });
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     // Delete the project
-    const deleteResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${projectId}`, {
+    const deleteResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}`, {
       method: 'DELETE'
     });
     if (!deleteResponse.ok) {
       throw new Error(`Failed to delete project: ${deleteResponse.status}`);
     }
-    // Remove from active connections
-    activeConnections.delete(projectId);
+    activeConnections.delete(project_id);
     res.json({ 
       status: 'success', 
       message: 'Project force deleted successfully',
-      data: { project_id: projectId, username: username }
+      data: { project_id: project_id, username: username }
     });
   } catch (error) {
     console.error('Error force deleting project:', error);

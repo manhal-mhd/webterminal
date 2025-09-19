@@ -30,15 +30,17 @@ const activeSockets = new Map();
 // In-memory webhook config
 let webhookConfig = {
   create: 'http://lab.octalearn.sd/webhooks/create_academy_for_user.sh',
-  delete: 'http://lab.octalearn.sd/webhooks/delete_user_project.sh'
+  delete: 'http://lab.octalearn.sd/webhooks/delete_user_project.sh',
+  gns3: 'http://102.130.255.187:3080'
 };
 
 // Endpoint to update webhook config
 app.post('/api/webhook-config', (req, res) => {
-  const { create, delete: del } = req.body;
+  const { create, delete: del, gns3 } = req.body;
   if (create) webhookConfig.create = create;
   if (del) webhookConfig.delete = del;
-  res.json({ status: 'success', message: 'Webhook URLs updated.' });
+  if (gns3) webhookConfig.gns3 = gns3;
+  res.json({ status: 'success', message: 'Webhook/GNS3 URLs updated.' });
 });
 
 // Proxy endpoint to create a project via the webhook
@@ -117,7 +119,7 @@ app.get('/projects', async (req, res) => {
     
     // Add projects from GNS3 API
     try {
-      const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+      const gns3Response = await fetch(`${webhookConfig.gns3}/v2/projects`);
       if (gns3Response.ok) {
         const gns3Projects = await gns3Response.json();
         
@@ -159,7 +161,7 @@ app.get('/projects/:projectId', async (req, res) => {
   
   // If not in webhook data, try to get from GNS3 API
   try {
-    const response = await fetch(`http://102.130.255.187:3080/v2/projects/${projectId}/nodes`);
+    const response = await fetch(`${webhookConfig.gns3}/v2/projects/${projectId}/nodes`);
     if (response.ok) {
       const nodes = await response.json();
       
@@ -201,7 +203,7 @@ io.on('connection', (socket) => {
     
     try {
       // Get project data
-      const projectResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${projectId}/nodes`);
+      const projectResponse = await fetch(`${webhookConfig.gns3}/v2/projects/${projectId}/nodes`);
       if (!projectResponse.ok) {
         throw new Error(`Failed to get project data: ${projectResponse.status}`);
       }
@@ -335,7 +337,7 @@ app.post('/api/delete-project', async (req, res) => {
     }
     if (!username) {
       // Try to get from GNS3 API
-      const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+      const gns3Response = await fetch(`${webhookConfig.gns3}/v2/projects`);
       if (gns3Response.ok) {
         const gns3Projects = await gns3Response.json();
         const found = gns3Projects.find(p => p.project_id === project_id);
@@ -389,7 +391,7 @@ app.post('/api/force-delete-project', async (req, res) => {
     }
     if (!username) {
       // Try to get from GNS3 API
-      const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+      const gns3Response = await fetch(`${webhookConfig.gns3}/v2/projects`);
       if (gns3Response.ok) {
         const gns3Projects = await gns3Response.json();
         const found = gns3Projects.find(p => p.project_id === project_id);
@@ -400,12 +402,12 @@ app.post('/api/force-delete-project', async (req, res) => {
       return res.status(404).json({ status: 'error', message: 'Project not found' });
     }
     // Stop all nodes first
-    const nodesResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}/nodes`);
+    const nodesResponse = await fetch(`${webhookConfig.gns3}/v2/projects/${project_id}/nodes`);
     if (nodesResponse.ok) {
       const nodes = await nodesResponse.json();
       for (const node of nodes) {
         if (node.status === 'started') {
-          await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}/nodes/${node.node_id}/stop`, {
+          await fetch(`${webhookConfig.gns3}/v2/projects/${project_id}/nodes/${node.node_id}/stop`, {
             method: 'POST'
           });
           await new Promise(resolve => setTimeout(resolve, 300));
@@ -415,20 +417,20 @@ app.post('/api/force-delete-project', async (req, res) => {
     // Close project if it's open
     // Get project status
     let projectStatus = null;
-    const gns3Response = await fetch('http://102.130.255.187:3080/v2/projects');
+    const gns3Response = await fetch(`${webhookConfig.gns3}/v2/projects`);
     if (gns3Response.ok) {
       const gns3Projects = await gns3Response.json();
       const found = gns3Projects.find(p => p.project_id === project_id);
       if (found) projectStatus = found.status;
     }
     if (projectStatus === 'opened') {
-      await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}/close`, {
+      await fetch(`${webhookConfig.gns3}/v2/projects/${project_id}/close`, {
         method: 'POST'
       });
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     // Delete the project
-    const deleteResponse = await fetch(`http://102.130.255.187:3080/v2/projects/${project_id}`, {
+    const deleteResponse = await fetch(`${webhookConfig.gns3}/v2/projects/${project_id}`, {
       method: 'DELETE'
     });
     if (!deleteResponse.ok) {

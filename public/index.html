@@ -279,6 +279,10 @@
             <label for="webhook-delete-url">Delete Webhook URL:</label>
             <input type="text" id="webhook-delete-url" placeholder="http://..." style="width:80%">
         </div>
+        <div class="form-group">
+            <label for="gns3-server-url">GNS3 Server URL:</label>
+            <input type="text" id="gns3-server-url" placeholder="http://...:3080" style="width:80%">
+        </div>
         <button onclick="saveWebhookConfig()">Save Webhook URLs</button>
         <span id="webhook-config-status" class="status status-info"></span>
     </div>
@@ -608,10 +612,11 @@
         function saveWebhookConfig() {
             const createUrl = webhookCreateUrl.value.trim();
             const deleteUrl = webhookDeleteUrl.value.trim();
+            const gns3Url = document.getElementById('gns3-server-url').value.trim();
             fetch('/api/webhook-config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ create: createUrl, delete: deleteUrl })
+                body: JSON.stringify({ create: createUrl, delete: deleteUrl, gns3: gns3Url })
             })
             .then(res => res.json())
             .then(data => {
